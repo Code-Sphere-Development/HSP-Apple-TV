@@ -1,0 +1,34 @@
+id: appletv
+name: {de: Apple TV, en: Apple TV}
+version: 0.1.0
+protocol: 1
+executable: plugin-appletv   # built by `make build` (go build .)
+config_schema: schema.json
+translations: i18n
+ui:
+  pages:   # admin-only; the core serves the script only to users who may see the page
+    - id: appletv
+      title: {de: Apple TV, en: Apple TV}
+      icon: "mdi:apple"
+      element: appletv-page
+      script: ui/appletv-page.js
+      min: admin
+    - id: add   # opened inside the "Gerät hinzufügen" dialog, not listed next to the overview
+      title: {de: Apple TV koppeln, en: Pair an Apple TV}
+      icon: "mdi:apple"
+      element: appletv-add-page
+      script: ui/appletv-page.js
+      min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog
+    page: add
+    title: {de: Apple TV koppeln, en: Pair an Apple TV}
+    description: {de: Apple TVs im Netzwerk suchen und mit dem PIN vom Fernseher koppeln – ohne eine IP-Adresse eingeben zu müssen, en: Search the network for Apple TVs and pair them with the PIN shown on the TV – without having to enter an IP address}
+    icon: "mdi:apple"
+  actions:   # all admin-only: they list, pair and remove Apple TVs and search the network
+    - {id: status, min: admin}
+    - {id: list, min: admin}
+    - {id: discover, min: admin}   # multicast DNS query on the private IPv4 networks
+    - {id: pair_start, min: admin}
+    - {id: pair_finish, min: admin}   # the PIN is used for this call only
+    - {id: pair_cancel, min: admin}
+    - {id: remove, min: admin}
