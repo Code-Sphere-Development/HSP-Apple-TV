@@ -1,0 +1,59 @@
+# Release: bei einem Tag v<version> (gleich der Version in plugin/plugin.yaml)
+# die Pakete für linux/amd64, linux/arm64 und darwin/arm64 bauen und an das
+# GitHub-Release hängen. HomeSphere installiert und aktualisiert das Plugin
+# von dort (Verwaltung → Erweiterungen → Plugins → Von GitHub installieren).
+#
+# Das Plugin baut gegen das SDK im (öffentlichen) HomeSphere-Repo, ohne Token.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Release anlegen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: HSP-Apple-TV
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Code-Sphere-Development/HomeSphere
+          ref: v0.8.2 # fester Kern-Stand, nicht das bewegliche main
+          path: HomeSphere
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: HSP-Apple-TV/go.mod
+          cache: false
+      - name: Tag gleich plugin.yaml-Version
+        working-directory: HSP-Apple-TV
+        run: |
+          v="$(awk '/^version:/ { print $2; exit }' plugin/plugin.yaml)"
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME passt nicht zur Version $v in plugin/plugin.yaml" >&2
+            exit 1
+          fi
+      - name: Testen und paketieren
+        run: |
+          # Das SDK kommt aus dem ausgecheckten HomeSphere (main), nicht aus
+          # dem in go.mod festgehaltenen Stand: so baut jedes Release gegen die
+          # aktuelle Schnittstelle des Kerns.
+          printf 'go 1.27\n\nuse .\n\nreplace github.com/Code-Sphere-Development/HomeSphere/sdk/go => ../HomeSphere/sdk/go\n' > HSP-Apple-TV/go.work
+          (cd HomeSphere && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/smarthome" ./cmd/smarthome)
+          cd HSP-Apple-TV
+          go vet ./...
+          go test ./...
+          make package SMARTHOME="$RUNNER_TEMP/smarthome" PLATFORMS="linux/amd64 linux/arm64 darwin/arm64"
+          ls -l dist
+      - name: Release anlegen
+        working-directory: HSP-Apple-TV
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
