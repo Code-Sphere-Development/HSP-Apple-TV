@@ -8,13 +8,16 @@ Cloud, ohne Apple-Konto.
 
 Pro gekoppeltem Apple TV legt das Plugin ein Gerät an mit:
 
-- **Apple TV** (Media Player): ein/aus (Wake/Sleep), Wiedergabe/Pause. Der
-  Zustand „an“ heißt wach oder inaktiv; Schlafzustand und Bildschirmschoner
+- **Apple TV** (Media Player): ein/aus (Wake/Sleep), Wiedergabe/Pause.
+  Der Zustand „an“ heißt wach oder inaktiv; Schlafzustand und Bildschirmschoner
   gelten als „aus“.
-- **Fernbedienung** als Tasten: hoch, runter, links, rechts, OK, Zurück (Menü),
-  Home, Wiedergabe/Pause, lauter, leiser.
-- **App starten** (Auswahl): die installierten Apps; die Liste wird alle zehn
-  Minuten aktualisiert. Der Zustand zeigt die zuletzt aus HomeSphere gestartete App.
+  - **Fernbedienung** über den Befehl `send_key`: hoch, runter, links, rechts,
+    `select` (OK), `menu` (Zurück), `home`, `play_pause`, `volume_up`,
+    `volume_down`. Der Kern bietet genau diese Tasten an (Attribut `keys`).
+  - **Apps starten** über `play_media`: die installierten Apps als
+    Medienliste (Bundle-ID, Name, Art `app`); die Liste wird alle zehn Minuten
+    aktualisiert. Die zuletzt aus HomeSphere gestartete App steht als `source`
+    im Zustand (`select_source` wird nicht angeboten).
 - **Verbunden** (Konnektivität) sowie Diagnose: Anzeigezustand (wach, inaktiv,
   Bildschirmschoner, schläft), Adresse, Modell.
 
@@ -72,8 +75,8 @@ fehlgeschlagen“ bzw. „nicht erreichbar“.
 - **Keine Wiedergabeinformationen** (Titel, Position, Wiedergabestatus) und
   keine Lautstärke als Wert: sie laufen über MRP/AirPlay 2, das hier nicht
   umgesetzt ist. „Wiedergabe“ und „Pause“ drücken dieselbe Play/Pause-Taste
-  (Umschalter, weil der Wiedergabestatus unbekannt ist). Weiter/Zurück und
-  `set_volume` sind nicht möglich; Lautstärke nur als Tasten lauter/leiser (steuert,
+  (Umschalter, weil der Wiedergabestatus unbekannt ist). Weiter/Zurück,
+  `set_volume` und Stummschaltung (`mute`) sind nicht möglich; Lautstärke nur als Tasten lauter/leiser (steuert,
   was der Apple TV per HDMI-CEC/IR weitergibt).
 - Einschalten geht nur, solange der Apple TV die Companion-Verbindung annimmt;
   im Tiefschlaf kann er „nicht verfügbar“ sein.

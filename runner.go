@@ -24,14 +24,24 @@ const (
 	maxApps     = 200
 )
 
-// buttons are the remote keys, in display order: capability key -> HID code.
-var buttons = []struct {
+// remoteKeys are the keys send_key accepts, in display order: key name (the
+// core's names first, then additional ones) -> HID code.
+var remoteKeys = []struct {
 	key string
 	hid int
 }{
-	{"up", hidUp}, {"down", hidDown}, {"left", hidLeft}, {"right", hidRight}, {"ok", hidSelect},
+	{"up", hidUp}, {"down", hidDown}, {"left", hidLeft}, {"right", hidRight}, {"select", hidSelect},
 	{"menu", hidMenu}, {"home", hidHome}, {"play_pause", hidPlayPause},
 	{"volume_up", hidVolumeUp}, {"volume_down", hidVolumeDown},
+}
+
+// keyNames lists the key names in display order (attribute "keys").
+func keyNames() []string {
+	out := make([]string, 0, len(remoteKeys))
+	for _, k := range remoteKeys {
+		out = append(out, k.key)
+	}
+	return out
 }
 
 // runner keeps the connection to one Apple TV: connects (and reconnects with
@@ -69,22 +79,20 @@ func (r *runner) capID(key string) string { return r.id() + "/" + key }
 
 func (r *runner) device() pluginsdk.Device {
 	name := func(k string) string { return capName(r.locale, k) }
-	caps := []pluginsdk.Capability{
-		{ExternalID: r.capID("player"), Key: "player", Name: name("player"), Type: pluginsdk.TypeMediaPlayer, ConfirmsState: true},
-		{ExternalID: r.capID("online"), Key: "online", Name: name("online"), Type: pluginsdk.TypeBinarySensor, DisplayHint: "connectivity"},
+	playerAttrs := map[string]any{
+		"supported_commands": []string{"send_key", "play_media"},
+		"keys":               keyNames(),
 	}
 	if len(r.apps) > 0 {
-		opts := make([]string, 0, len(r.apps))
-		labels := map[string]string{}
+		list := make([]map[string]any, 0, len(r.apps))
 		for _, a := range r.apps {
-			opts = append(opts, a.ID)
-			labels[a.ID] = a.Name
+			list = append(list, map[string]any{"id": a.ID, "name": a.Name, "kind": "app"})
 		}
-		caps = append(caps, pluginsdk.Capability{ExternalID: r.capID("app"), Key: "app", Name: name("app"), Type: pluginsdk.TypeSelect,
-			ConfirmsState: true, Attributes: map[string]any{"options": opts, "value_labels": labels}})
+		playerAttrs["media_list"] = list
 	}
-	for _, b := range buttons {
-		caps = append(caps, pluginsdk.Capability{ExternalID: r.capID(b.key), Key: b.key, Name: name(b.key), Type: pluginsdk.TypeButton})
+	caps := []pluginsdk.Capability{
+		{ExternalID: r.capID("player"), Key: "player", Name: name("player"), Type: pluginsdk.TypeMediaPlayer, ConfirmsState: true, Attributes: playerAttrs},
+		{ExternalID: r.capID("online"), Key: "online", Name: name("online"), Type: pluginsdk.TypeBinarySensor, DisplayHint: "connectivity"},
 	}
 	caps = append(caps,
 		pluginsdk.Capability{ExternalID: r.capID("state"), Key: "state", Name: name("state"), Type: pluginsdk.TypeSensor, Diagnostic: true,
@@ -144,10 +152,6 @@ func (r *runner) markUnavailable(why string) {
 	r.set("online", pluginsdk.Available, "", map[string]any{"on": false})
 	r.set("player", pluginsdk.Unavailable, reason, nil)
 	r.set("state", pluginsdk.Unavailable, reason, nil)
-	r.set("app", pluginsdk.Unavailable, reason, nil)
-	for _, b := range buttons {
-		r.set(b.key, pluginsdk.Unavailable, reason, nil)
-	}
 }
 
 func (r *runner) markReachable() {
@@ -160,9 +164,6 @@ func (r *runner) markReachable() {
 		r.out.Logf("info", "%s (%s) is connected", r.e.Name, r.e.Host)
 	}
 	r.set("online", pluginsdk.Available, "", map[string]any{"on": true})
-	for _, b := range buttons {
-		r.set(b.key, pluginsdk.Available, "", nil)
-	}
 }
 
 func statusName(s int) string {
@@ -189,14 +190,13 @@ func (r *runner) reportStatus(s int) {
 	r.set("state", pluginsdk.Available, "", map[string]any{"value": statusName(s)})
 	if s == statusUnknown {
 		r.set("player", pluginsdk.Unknown, "", nil)
-	} else {
-		r.set("player", pluginsdk.Available, "", map[string]any{"on": s == statusAwake || s == statusIdle})
+		return
 	}
+	st := map[string]any{"on": s == statusAwake || s == statusIdle}
 	if last != "" {
-		r.set("app", pluginsdk.Available, "", map[string]any{"option": last})
-	} else {
-		r.set("app", pluginsdk.Unknown, "", nil)
+		st["source"] = last // the app launched last from HomeSphere
 	}
+	r.set("player", pluginsdk.Available, "", st)
 }
 
 // refreshApps loads the app list; a changed list is reported with the device.
@@ -398,37 +398,37 @@ func (r *runner) command(ctx context.Context, key, name string, args map[string]
 			// The remote has one play/pause key; the Apple TV's playing state
 			// is not known, so both commands press it.
 			cmdErr = c.press(ctx, hidPlayPause)
+		case "send_key":
+			want, _ := args["key"].(string)
+			hid := -1
+			for _, k := range remoteKeys {
+				if k.key == want {
+					hid = k.hid
+				}
+			}
+			if hid < 0 {
+				return pluginsdk.Errorf("invalid_args", "unknown key")
+			}
+			cmdErr = c.press(ctx, hid)
+		case "play_media":
+			id, _ := args["id"].(string)
+			if !r.knownApp(id) {
+				return pluginsdk.Errorf("invalid_args", "unknown app")
+			}
+			if kind, _ := args["kind"].(string); kind != "" && kind != "app" {
+				return pluginsdk.Errorf("invalid_args", "only apps can be started")
+			}
+			if cmdErr = c.launch(ctx, id); cmdErr == nil {
+				r.mu.Lock()
+				r.lastApp = id
+				r.mu.Unlock()
+				r.set("player", pluginsdk.Available, "", map[string]any{"on": true, "source": id})
+			}
 		default:
 			return pluginsdk.Errorf("unsupported", "the Apple TV does not support %s", name)
 		}
-	case "app":
-		if name != "select_option" {
-			return pluginsdk.Errorf("invalid_args", "capability takes only select_option")
-		}
-		opt, _ := args["option"].(string)
-		if !r.knownApp(opt) {
-			return pluginsdk.Errorf("invalid_args", "unknown app")
-		}
-		if cmdErr = c.launch(ctx, opt); cmdErr == nil {
-			r.mu.Lock()
-			r.lastApp = opt
-			r.mu.Unlock()
-			r.set("app", pluginsdk.Available, "", map[string]any{"option": opt})
-		}
 	default:
-		hid := -1
-		for _, b := range buttons {
-			if b.key == key {
-				hid = b.hid
-			}
-		}
-		if hid < 0 {
-			return pluginsdk.Errorf("invalid_args", "unknown capability")
-		}
-		if name != "press" {
-			return pluginsdk.Errorf("invalid_args", "capability takes only the command press")
-		}
-		cmdErr = c.press(ctx, hid)
+		return pluginsdk.Errorf("invalid_args", "unknown capability")
 	}
 	if cmdErr != nil {
 		return pluginsdk.Errorf("send_failed", "the Apple TV did not accept the command: %v", cmdErr)

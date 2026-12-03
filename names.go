@@ -28,22 +28,11 @@ func pick(locale, de, en string) string {
 
 // capNames are the capability names by key: {de, en}.
 var capNames = map[string][2]string{
-	"player":      {"Apple TV", "Apple TV"},
-	"online":      {"Verbunden", "Connected"},
-	"app":         {"App starten", "Launch app"},
-	"up":          {"Hoch", "Up"},
-	"down":        {"Runter", "Down"},
-	"left":        {"Links", "Left"},
-	"right":       {"Rechts", "Right"},
-	"ok":          {"OK", "OK"},
-	"menu":        {"Zurück (Menü)", "Back (Menu)"},
-	"home":        {"Home", "Home"},
-	"play_pause":  {"Wiedergabe/Pause", "Play/Pause"},
-	"volume_up":   {"Lauter", "Volume up"},
-	"volume_down": {"Leiser", "Volume down"},
-	"state":       {"Anzeigezustand", "Display state"},
-	"address":     {"Adresse", "Address"},
-	"model":       {"Modell", "Model"},
+	"player":  {"Apple TV", "Apple TV"},
+	"online":  {"Verbunden", "Connected"},
+	"state":   {"Anzeigezustand", "Display state"},
+	"address": {"Adresse", "Address"},
+	"model":   {"Modell", "Model"},
 }
 
 // capName is the name of the capability with the key in the locale.

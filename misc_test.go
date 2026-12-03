@@ -40,7 +40,7 @@ func TestNames(t *testing.T) {
 			t.Errorf("name %s", k)
 		}
 	}
-	if capName("en", "menu") != "Back (Menu)" || capName("de", "menu") != "Zurück (Menü)" {
+	if capName("en", "state") != "Display state" || capName("de", "state") != "Anzeigezustand" {
 		t.Error("names not by locale")
 	}
 	if stateLabelMap("en")["asleep"] != "Asleep" {

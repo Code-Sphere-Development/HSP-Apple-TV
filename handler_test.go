@@ -96,12 +96,12 @@ func TestRunnerStatesAndCommands(t *testing.T) {
 	if s, _ := out.state(id + "/online"); s.val["on"] != true {
 		t.Errorf("online = %+v", s)
 	}
-	waitFor(t, "app select", func() bool {
+	waitFor(t, "media list", func() bool {
 		d, _ := out.device(id)
 		for _, c := range d.Capabilities {
-			if c.Key == "app" {
-				opts := c.Attributes["options"].([]string)
-				return len(opts) == 3 && opts[0] == "com.apple.TVMusic" && opts[1] == "com.netflix.Netflix" // sorted by name
+			if c.Key == "player" {
+				l, _ := c.Attributes["media_list"].([]map[string]any)
+				return len(l) == 3 && l[0]["id"] == "com.apple.TVMusic" && l[1]["id"] == "com.netflix.Netflix" && l[1]["kind"] == "app" // sorted by name
 			}
 		}
 		return false
@@ -110,10 +110,23 @@ func TestRunnerStatesAndCommands(t *testing.T) {
 	keys := map[string]string{}
 	for _, c := range d.Capabilities {
 		keys[c.Key] = c.Type
+		if c.Key == "player" {
+			if sc, _ := c.Attributes["supported_commands"].([]string); strings.Join(sc, ",") != "send_key,play_media" {
+				t.Errorf("supported_commands = %v", c.Attributes["supported_commands"])
+			}
+			if ks, _ := c.Attributes["keys"].([]string); len(ks) != 10 || ks[4] != "select" {
+				t.Errorf("keys = %v", c.Attributes["keys"])
+			}
+		}
 	}
-	for k, ty := range map[string]string{"player": "media_player", "online": "binary_sensor", "app": "select", "ok": "button", "volume_down": "button", "state": "sensor"} {
+	for k, ty := range map[string]string{"player": "media_player", "online": "binary_sensor", "state": "sensor"} {
 		if keys[k] != ty {
 			t.Errorf("capability %s = %q, want %q", k, keys[k], ty)
+		}
+	}
+	for _, k := range []string{"app", "ok", "volume_down", "up"} {
+		if _, has := keys[k]; has {
+			t.Errorf("capability %s must not exist any more", k)
 		}
 	}
 	if d.Name != "Wohnzimmer" || d.Manufacturer != "Apple" {
@@ -131,7 +144,7 @@ func TestRunnerStatesAndCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "player on again", func() bool { s, _ := out.state(id + "/player"); return s.val["on"] == true })
-	if err := h.Command(ctx, id+"/ok", "press", nil); err != nil {
+	if err := h.Command(ctx, id+"/player", "send_key", map[string]any{"key": "select"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Command(ctx, id+"/player", "play", nil); err != nil {
@@ -143,7 +156,7 @@ func TestRunnerStatesAndCommands(t *testing.T) {
 			t.Errorf("hid log %q lacks %q", log, want)
 		}
 	}
-	if err := h.Command(ctx, id+"/app", "select_option", map[string]any{"option": "com.netflix.Netflix"}); err != nil {
+	if err := h.Command(ctx, id+"/player", "play_media", map[string]any{"id": "com.netflix.Netflix", "kind": "app"}); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
@@ -152,19 +165,23 @@ func TestRunnerStatesAndCommands(t *testing.T) {
 	if len(launched) != 1 || launched[0] != "com.netflix.Netflix" {
 		t.Errorf("launched %v", launched)
 	}
-	if s, _ := out.state(id + "/app"); s.val["option"] != "com.netflix.Netflix" {
-		t.Errorf("app state %+v", s)
+	if s, _ := out.state(id + "/player"); s.val["source"] != "com.netflix.Netflix" {
+		t.Errorf("player state %+v", s)
 	}
 	for _, c := range []struct {
 		cap, name string
 		args      map[string]any
 		code      string
 	}{
-		{"/app", "select_option", map[string]any{"option": "evil.app"}, "invalid_args"},
+		{"/player", "play_media", map[string]any{"id": "evil.app"}, "invalid_args"},
+		{"/player", "play_media", map[string]any{"id": "com.netflix.Netflix", "kind": "playlist"}, "invalid_args"},
+		{"/player", "send_key", map[string]any{"key": "power"}, "invalid_args"},
+		{"/player", "select_source", map[string]any{"source": "x"}, "unsupported"},
+		{"/player", "mute", map[string]any{"muted": true}, "unsupported"},
 		{"/app", "turn_on", nil, "invalid_args"},
 		{"/player", "next", nil, "unsupported"},
 		{"/player", "set_volume", map[string]any{"value": 10.0}, "unsupported"},
-		{"/ok", "turn_on", nil, "invalid_args"},
+		{"/ok", "press", nil, "invalid_args"},
 		{"/nothing", "press", nil, "invalid_args"},
 	} {
 		if err := h.Command(ctx, id+c.cap, c.name, c.args); errCodeOf(err) != c.code {
@@ -197,7 +214,7 @@ func TestUnavailableAndReconnect(t *testing.T) {
 	if s, _ := out.state(id + "/online"); s.val["on"] != false {
 		t.Errorf("online = %+v", s)
 	}
-	if err := h.Command(context.Background(), id+"/ok", "press", nil); err != pluginsdk.ErrUnavailable {
+	if err := h.Command(context.Background(), id+"/player", "send_key", map[string]any{"key": "up"}); err != pluginsdk.ErrUnavailable {
 		t.Errorf("command while down: %v", err)
 	}
 	out.mu.Lock()
