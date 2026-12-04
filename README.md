@@ -108,3 +108,7 @@ make package               # dist/*.tar.gz
 Abhängigkeiten: HomeSphere-SDK, `golang.org/x/crypto` (ChaCha20-Poly1305,
 HKDF; BSD-3), `golang.org/x/net` (DNS-Nachrichten, Multicast; BSD-3). SRP,
 HAP, OPACK und TLV8 sind selbst implementiert.
+
+## Logo
+
+Das Logo (`plugin/ui/logo.svg`) stammt von [Simple Icons](https://simpleicons.org) (CC0). Die Marke gehört ihrem jeweiligen Inhaber; die Nutzung des Logos bedeutet keine Verbindung zum Inhaber.

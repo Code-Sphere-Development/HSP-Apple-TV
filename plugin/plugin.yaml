@@ -1,5 +1,6 @@
 id: appletv
 name: {de: Apple TV, en: Apple TV}
+logo: ui/logo.svg   # Simple Icons (CC0), Marke des jeweiligen Inhabers
 version: 0.2.0
 protocol: 1
 executable: plugin-appletv   # built by `make build` (go build .)
