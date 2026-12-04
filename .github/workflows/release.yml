@@ -13,10 +13,10 @@ on:
 permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Release anlegen
+      contents: read # nur Lesen: hier läuft fremder Code, kein Schreibzugriff, kein GH_TOKEN
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Code-Sphere-Development/HomeSphere
-          ref: v0.8.8 # fester Kern-Stand, nicht das bewegliche main
+          ref: 149ef93fbb558a55a0ce5f21d27c609e50b57483 # v0.8.8 (fester Kern-Stand als Commit, nicht verschiebbar)
           path: HomeSphere
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -52,8 +52,24 @@ jobs:
           go test ./...
           make package SMARTHOME="$RUNNER_TEMP/smarthome" PLATFORMS="linux/amd64 linux/arm64 darwin/arm64"
           ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: HSP-Apple-TV/dist/*.tar.gz
+          if-no-files-found: error
+
+  # Nur Veröffentlichen: kein Checkout, kein Build, kein fremder Code.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Release anlegen
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
       - name: Release anlegen
-        working-directory: HSP-Apple-TV
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
