@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0-20261201134833-20b2ae21c76f
 	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 )
 
 require (
