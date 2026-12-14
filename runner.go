@@ -412,9 +412,8 @@ func (r *runner) serve(ctx context.Context, c *companion) {
 			return
 		case <-t.C:
 		case <-r.nudge:
-			if !t.Stop() {
-				<-t.C
-			}
+			// Go 1.23+: Reset needs no drained channel; receiving from t.C
+			// after a Stop that returned false would block forever.
 		}
 	}
 }
