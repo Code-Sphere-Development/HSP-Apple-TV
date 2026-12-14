@@ -64,9 +64,12 @@ des Protokolls implementiert.
 dem Verständnis der offenen Implementierung pyatv (MIT, nur gelesen, kein Code
 übernommen). Annahmen, die an echter Hardware abweichen könnten: Rahmen-Layout
 und Felder der Kopplungsnachrichten (`_pd`, `_pwTy`, `_auTy`), die Hashes von
-SRP bei führenden Nullbytes, die Nachrichten `_systemInfo`/`_sessionStart`/
-`_touchStart`, die Codes der Tasten und des Anzeigezustands
-(`FetchAttentionState`) sowie die Zuordnung „Bildschirmschoner = aus“. Fehler
+SRP bei führenden Nullbytes, die Nachrichten `_systemInfo`/`_touchStart`/`_sessionStart`/
+`TVRCSessionStart`/`_interest`, die Codes der Tasten und des Anzeigezustands
+(`FetchAttentionState`) sowie die Zuordnung „Bildschirmschoner = aus“. Beantwortet
+der Apple TV `FetchAttentionState` nicht (neuere tvOS-Versionen), bleibt der
+Player verfügbar und übernimmt den Zustand aus den Ereignissen `SystemStatus`/
+`TVSystemStatus`; ohne bekannten Zustand zeigt er „unbekannt“. Fehler
 zeigen sich beim Koppeln oder bei der ersten Verbindung als „Kopplung
 fehlgeschlagen“ bzw. „nicht erreichbar“.
 
