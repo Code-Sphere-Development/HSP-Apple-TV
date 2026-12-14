@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -59,13 +60,14 @@ type runner struct {
 	relocate func(ctx context.Context, e deviceEntry) (host string, port int, ok bool)
 	moved    func(id, host string, port int) // persists a new address
 
-	mu        sync.Mutex
-	conn      *companion
-	reachable *bool // nil until the first attempt
-	apps      []app // sorted by name
-	lastApp   string
-	status    int
-	nudge     chan struct{}
+	mu         sync.Mutex
+	conn       *companion
+	reachable  *bool // nil until the first attempt
+	apps       []app // sorted by name
+	lastApp    string
+	status     int
+	eventsOnly bool // FetchAttentionState is not answered; events carry the state
+	nudge      chan struct{}
 }
 
 func newRunner(e deviceEntry, c credentials, out sink, locale string) *runner {
@@ -302,38 +304,106 @@ func (r *runner) connect(ctx context.Context) (*companion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.startSession(cctx, "HomeSphere"); err != nil {
+	if err := c.startSession(cctx, "HomeSphere", r.e.identity()); err != nil {
 		c.close()
 		return nil, err
 	}
 	return c, nil
 }
 
-// serve polls over an established connection until it fails.
+// maxPollGap is the longest interval between attention state queries while
+// the Apple TV does not answer them.
+const maxPollGap = 60 * time.Second
+
+// pollGap is the interval after fails unanswered queries in a row: the poll
+// interval doubled per failure, at most maxPollGap (or the poll interval if
+// that is longer).
+func (r *runner) pollGap(fails int) time.Duration {
+	d := r.poll
+	for i := 0; i < fails && d < maxPollGap; i++ {
+		d *= 2
+	}
+	return max(min(d, maxPollGap), r.poll)
+}
+
+// attentionFailed handles a query that failed while the connection stands:
+// the player stays available (state events and the last known state carry
+// it); without any state it shows Unknown. The switch is logged once.
+func (r *runner) attentionFailed() {
+	r.mu.Lock()
+	first := !r.eventsOnly
+	r.eventsOnly = true
+	none := r.status < 0
+	r.mu.Unlock()
+	if first {
+		r.out.Logf("info", "%s (%s): FetchAttentionState not answered, using status events", r.e.Name, r.e.Host)
+	}
+	if none {
+		r.reportStatus(statusUnknown)
+	}
+}
+
+func (r *runner) attentionAnswered() {
+	r.mu.Lock()
+	r.eventsOnly = false
+	r.mu.Unlock()
+}
+
+// forwardEvents reports the states the Apple TV pushes until the connection or
+// ctx ends.
+func (r *runner) forwardEvents(ctx context.Context, c *companion) {
+	for {
+		select {
+		case s := <-c.events:
+			r.reportStatus(s)
+		case <-c.done:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// serve polls over an established connection until it breaks. A query the
+// Apple TV does not answer does not end it: newer tvOS versions push the
+// state as events instead.
 func (r *runner) serve(ctx context.Context, c *companion) {
 	r.mu.Lock()
 	r.conn = c
 	r.mu.Unlock()
 	r.markReachable()
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go r.forwardEvents(sctx, c)
 	r.refreshApps(ctx, c)
 	nextApps := time.Now().Add(appsEvery)
-	t := time.NewTicker(r.poll)
+	fails := 0
+	t := time.NewTimer(0)
 	defer t.Stop()
+	<-t.C
 	for {
 		pctx, cancel := context.WithTimeout(ctx, requestTimeout)
 		s, err := c.attentionState(pctx)
 		cancel()
-		if err != nil {
-			if ctx.Err() == nil {
-				r.markUnavailable(describeError(err))
-			}
+		switch {
+		case err == nil:
+			fails = 0
+			r.attentionAnswered()
+			r.reportStatus(s)
+		case ctx.Err() != nil:
 			return
+		case !c.alive() || errors.Is(err, errConnWrite):
+			r.markUnavailable(describeError(err))
+			return
+		default:
+			fails++
+			r.attentionFailed()
 		}
-		r.reportStatus(s)
 		if time.Now().After(nextApps) {
 			r.refreshApps(ctx, c)
 			nextApps = time.Now().Add(appsEvery)
 		}
+		t.Reset(r.pollGap(fails))
 		select {
 		case <-ctx.Done():
 			return
@@ -342,6 +412,9 @@ func (r *runner) serve(ctx context.Context, c *companion) {
 			return
 		case <-t.C:
 		case <-r.nudge:
+			if !t.Stop() {
+				<-t.C
+			}
 		}
 	}
 }

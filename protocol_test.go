@@ -182,7 +182,7 @@ func TestPairSetupAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.startSession(ctx, "Test"); err != nil {
+	if err := c.startSession(ctx, "Test", deviceEntry{ClientID: creds.ClientID}.identity()); err != nil {
 		t.Fatal(err)
 	}
 	s, err := c.attentionState(ctx)

@@ -38,6 +38,34 @@ type fakeATV struct {
 	setups     int
 	conns      []net.Conn
 	rejectName string // request name answered with an error
+
+	noAttention bool             // FetchAttentionState is never answered
+	sysInfo     map[string]any   // content of the last _systemInfo
+	events      []map[string]any // events received from the plugin
+	sessions    []*frameConn     // authenticated connections
+}
+
+// push sends an event to every authenticated connection.
+func (f *fakeATV) push(name string, content any) {
+	raw, _ := opackEncode(map[string]any{"_i": name, "_t": msgEvent, "_c": content})
+	f.mu.Lock()
+	list := append([]*frameConn(nil), f.sessions...)
+	f.mu.Unlock()
+	for _, fc := range list {
+		_ = fc.write(ftEOPACK, raw)
+	}
+}
+
+func (f *fakeATV) eventLog() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.events...)
+}
+
+func (f *fakeATV) requestLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.requests...)
 }
 
 func newFakeATV(t *testing.T, pin string) *fakeATV {
@@ -227,6 +255,9 @@ func (f *fakeATV) handle(fc *frameConn) {
 }
 
 func (f *fakeATV) commands(fc *frameConn) {
+	f.mu.Lock()
+	f.sessions = append(f.sessions, fc)
+	f.mu.Unlock()
 	for {
 		t, body, err := fc.read()
 		if err != nil {
@@ -242,6 +273,12 @@ func (f *fakeATV) commands(fc *frameConn) {
 		m := v.(map[string]any)
 		name, _ := m["_i"].(string)
 		c, _ := m["_c"].(map[string]any)
+		if m["_t"] == int64(msgEvent) { // events are not answered
+			f.mu.Lock()
+			f.events = append(f.events, m)
+			f.mu.Unlock()
+			continue
+		}
 		resp := map[string]any{"_t": 3, "_x": m["_x"], "_i": name}
 		res := map[string]any{}
 		f.mu.Lock()
@@ -249,6 +286,9 @@ func (f *fakeATV) commands(fc *frameConn) {
 		switch {
 		case name == f.rejectName:
 			resp["_em"] = "not supported"
+		case name == "FetchAttentionState" && f.noAttention:
+			f.mu.Unlock()
+			continue
 		case name == "FetchAttentionState":
 			res["state"] = f.attention
 		case name == "FetchLaunchableApplicationsEvent":
@@ -271,7 +311,9 @@ func (f *fakeATV) commands(fc *frameConn) {
 		case name == "_launchApp":
 			id, _ := c["_bundleID"].(string)
 			f.launched = append(f.launched, id)
-		case name == "_systemInfo", name == "_sessionStart", name == "_touchStart":
+		case name == "_systemInfo":
+			f.sysInfo = c
+		case name == "_sessionStart", name == "_touchStart", name == "TVRCSessionStart":
 		default:
 			resp["_em"] = "unknown request"
 		}

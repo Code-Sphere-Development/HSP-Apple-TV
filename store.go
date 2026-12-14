@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,38 @@ type deviceEntry struct {
 	ClientID string `json:"client_id"`
 	Seed     string `json:"seed"` // hex
 	LTPK     string `json:"ltpk"` // hex
+	// DeviceID (_i) and PubID (_pubID) identify us in _systemInfo; created
+	// once per pairing. Entries without them derive them from the client id.
+	DeviceID string `json:"device_id,omitempty"`
+	PubID    string `json:"pub_id,omitempty"`
+}
+
+// identity is what we tell the Apple TV about ourselves in _systemInfo.
+type identity struct {
+	IdsID    string // _idsID: the pairing's client id
+	DeviceID string // _i: stable, never empty
+	PubID    string // _pubID: a device id in MAC format
+}
+
+// identity returns the stored identity or derives a stable one from the
+// client id, so entries paired before the fields existed keep working.
+func (e deviceEntry) identity() identity {
+	sum := sha256.Sum256([]byte("homesphere-appletv:" + e.ClientID))
+	id := identity{IdsID: e.ClientID, DeviceID: e.DeviceID, PubID: e.PubID}
+	if id.DeviceID == "" {
+		id.DeviceID = hex.EncodeToString(sum[:6])
+	}
+	if id.PubID == "" {
+		id.PubID = macFormat(sum[6:12])
+	}
+	return id
+}
+
+// macFormat formats six bytes as a locally administered unicast MAC address.
+func macFormat(b []byte) string {
+	m := append([]byte(nil), b[:6]...)
+	m[0] = m[0]&^1 | 2
+	return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
 const maxEntries = 32
@@ -42,8 +75,14 @@ func (e deviceEntry) creds() (credentials, error) {
 }
 
 func entryFor(name, host string, port int, model, mac string, c credentials) deviceEntry {
-	return deviceEntry{ID: c.AccessoryID, Name: name, Host: host, Port: port, Model: model, MAC: mac,
+	e := deviceEntry{ID: c.AccessoryID, Name: name, Host: host, Port: port, Model: model, MAC: mac,
 		ClientID: c.ClientID, Seed: hex.EncodeToString(c.Seed), LTPK: hex.EncodeToString(c.AccessoryLTPK)}
+	var b [12]byte
+	if _, err := randReader.Read(b[:]); err == nil { // else derived from the client id
+		e.DeviceID = hex.EncodeToString(b[:6])
+		e.PubID = macFormat(b[6:])
+	}
+	return e
 }
 
 func validName(n string) bool {

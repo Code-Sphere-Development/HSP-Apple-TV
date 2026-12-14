@@ -228,6 +228,9 @@ type companion struct {
 	xid     int64
 	done    chan struct{}
 	err     error
+	// events carries attention states pushed by the Apple TV; the reader
+	// never blocks on it (a full channel drops the oldest state).
+	events chan int
 }
 
 // connectCompanion connects, runs pair-verify and the session handshake and
@@ -253,7 +256,7 @@ func connectCompanion(ctx context.Context, dial dialFunc, host string, port int,
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	c := &companion{fc: fc, pending: map[int64]chan map[string]any{}, xid: 1000 + int64(time.Now().UnixNano()%1000), done: make(chan struct{})}
+	c := &companion{fc: fc, pending: map[int64]chan map[string]any{}, xid: 1000 + int64(time.Now().UnixNano()%1000), done: make(chan struct{}), events: make(chan int, 4)}
 	go c.readLoop()
 	go func() {
 		select {
@@ -282,7 +285,10 @@ func (c *companion) readLoop() {
 			continue
 		}
 		if mt, _ := m["_t"].(int64); mt != msgResponse {
-			continue // events are not used
+			if mt == msgEvent {
+				c.handleEvent(m)
+			}
+			continue
 		}
 		x, _ := m["_x"].(int64)
 		c.mu.Lock()
@@ -298,6 +304,30 @@ func (c *companion) readLoop() {
 	c.mu.Unlock()
 	close(c.done)
 	_ = c.fc.c.Close()
+}
+
+// handleEvent passes the state of a SystemStatus/TVSystemStatus event on to
+// c.events; everything else, and malformed content, is ignored.
+func (c *companion) handleEvent(m map[string]any) {
+	if name, _ := m["_i"].(string); name != "SystemStatus" && name != "TVSystemStatus" {
+		return
+	}
+	content, _ := m["_c"].(map[string]any)
+	s, ok := content["state"].(int64)
+	if !ok || s < statusAsleep || s > statusIdle {
+		return
+	}
+	for {
+		select {
+		case c.events <- int(s):
+			return
+		default:
+			select {
+			case <-c.events: // full: drop the oldest
+			default:
+			}
+		}
+	}
 }
 
 func (c *companion) close() { _ = c.fc.c.Close() }
@@ -316,6 +346,22 @@ func (c *companion) alive() bool {
 type errRequest struct{ msg string }
 
 func (e *errRequest) Error() string { return "the Apple TV rejected the request: " + e.msg }
+
+// errConnWrite marks a request that could not be written: the connection is
+// broken (unlike a request the Apple TV simply does not answer).
+var errConnWrite = errors.New("connection write failed")
+
+// event sends one event (_t 1): no _x, no answer expected.
+func (c *companion) event(name string, content map[string]any) error {
+	raw, err := opackEncode(map[string]any{"_i": name, "_t": msgEvent, "_c": content})
+	if err != nil {
+		return err
+	}
+	if err := c.fc.write(ftEOPACK, raw); err != nil {
+		return fmt.Errorf("%w: %v", errConnWrite, err)
+	}
+	return nil
+}
 
 // request sends one request and returns the response's _c content.
 func (c *companion) request(ctx context.Context, name string, content map[string]any) (map[string]any, error) {
@@ -340,7 +386,7 @@ func (c *companion) request(ctx context.Context, name string, content map[string
 	}
 	if err := c.fc.write(ftEOPACK, raw); err != nil {
 		drop()
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errConnWrite, err)
 	}
 	timer := time.NewTimer(requestTimeout)
 	defer timer.Stop()
@@ -378,18 +424,24 @@ const (
 	hidPlayPause  = 14
 )
 
-// startSession registers the plugin as a remote: _systemInfo is required,
-// _sessionStart and _touchStart are best effort.
-func (c *companion) startSession(ctx context.Context, name string) error {
+// startSession registers the plugin as a remote, in the order pyatv uses:
+// _systemInfo is required; _touchStart, _sessionStart and TVRCSessionStart
+// are best effort (tvOS answers FetchAttentionState only for a session with a
+// TV remote client, and newer versions push the state as events instead).
+// The state events are subscribed with an _interest event.
+func (c *companion) startSession(ctx context.Context, name string, id identity) error {
 	if _, err := c.request(ctx, "_systemInfo", map[string]any{
-		"_bf": 0, "_cf": 512, "_clFl": 128, "_i": "cafecafecafe", "_idsID": "00000000-0000-4000-8000-000000000001",
-		"_pubID": "AA:BB:CC:DD:EE:FF", "_sf": 256, "_sv": "170.18", "model": "iPhone10,6", "name": name,
+		"_bf": 0, "_cf": 512, "_clFl": 128, "_i": id.DeviceID, "_idsID": id.IdsID,
+		"_pubID": id.PubID, "_sf": 256, "_sv": "170.18", "model": "iPhone10,6", "name": name,
 	}); err != nil {
 		return err
 	}
-	_, _ = c.request(ctx, "_sessionStart", map[string]any{"_srvT": "com.apple.tvremoteservices", "_sid": 1})
 	_, _ = c.request(ctx, "_touchStart", map[string]any{"_height": 1000.0, "_tFl": 0, "_width": 1000.0})
-	return nil
+	var sid [4]byte
+	_, _ = randReader.Read(sid[:])
+	_, _ = c.request(ctx, "_sessionStart", map[string]any{"_srvT": "com.apple.tvremoteservices", "_sid": int64(binary.BigEndian.Uint32(sid[:]))})
+	_, _ = c.request(ctx, "TVRCSessionStart", map[string]any{"ProtocolVersionKey": "1.2"})
+	return c.event("_interest", map[string]any{"_regEvents": []any{"_iMC", "SystemStatus", "TVSystemStatus"}})
 }
 
 // press taps a remote button: button down, then up.
